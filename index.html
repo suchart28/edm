@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EDM Audio Visualizer v3</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #010102; /* สีดำเข้มเพื่อให้แสงสีเด่นชัด */
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        .controls {
+            position: relative;
+            z-index: 10;
+            background: rgba(1, 1, 2, 0.75);
+            backdrop-filter: blur(15px);
+            padding: 30px;
+            border-radius: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            box-shadow: 0 20px 50px rgba(0,0,0,0.8);
+            text-align: center;
+            max-width: 90%;
+            width: 450px;
+            transition: opacity 0.5s ease, transform 0.5s ease; 
+            opacity: 1;
+            transform: scale(1);
+        }
+        .controls.hidden {
+            opacity: 0;
+            transform: scale(0.9) translateY(20px);
+            pointer-events: none;
+        }
+        .btn-group {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            margin-top: 20px;
+        }
+        button {
+            border: none;
+            color: white;
+            padding: 15px 25px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 15px;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.3s ease;
+        }
+        .btn-mic {
+            background: linear-gradient(45deg, #00f2fe, #4facfe);
+            box-shadow: 0 0 20px rgba(79, 172, 254, 0.4);
+        }
+        .btn-desktop {
+            background: linear-gradient(45deg, #ff007f, #7928ca);
+            box-shadow: 0 0 20px rgba(255, 0, 127, 0.4);
+        }
+        button:hover {
+            transform: scale(1.03);
+            filter: brightness(1.2);
+        }
+        h2 {
+            color: #fff;
+            font-size: 22px;
+            margin-bottom: 5px;
+        }
+        p {
+            color: #8a8fa3;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="canvas"></canvas>
+
+    <div class="controls" id="controlsUi">
+        <h2>EDM VISUALIZER</h2>
+        <p>เลือกแหล่งที่มาของเสียงเพื่อเริ่มปาร์ตี้</p>
+        
+        <div class="btn-group">
+            <button class="btn-mic" id="micBtn">🎤 ใช้เสียงจาก ไมโครโฟน</button>
+            <button class="btn-desktop" id="desktopBtn">💻 ใช้เสียงจาก Desktop Audio</button>
+        </div>
+    </div>
+
+    <script>
+        const micBtn = document.getElementById('micBtn');
+        const desktopBtn = document.getElementById('desktopBtn');
+        const controlsUi = document.getElementById('controlsUi');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        let audioCtx, analyser, dataArray, bufferLength;
+        let bgHue = 260;
+
+        micBtn.addEventListener('click', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+                    video: false
+                });
+                initAudio(stream);
+            } catch (err) {
+                alert("ไม่สามารถเข้าถึงไมโครโฟนได้: " + err.message);
+            }
+        });
+
+        desktopBtn.addEventListener('click', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getDisplayMedia({
+                    video: true,
+                    audio: { echoCancellation: false, noiseSuppression: false }
+                });
+                const audioTracks = stream.getAudioTracks();
+                if (audioTracks.length === 0) {
+                    alert("คุณไม่ได้ติ๊กถูกที่ช่อง 'แชร์ระบบเสียง' (Share audio)");
+                    stream.getTracks().forEach(track => track.stop());
+                    return;
+                }
+                initAudio(stream);
+            } catch (err) {
+                alert("เกิดข้อผิดพลาดในการเชื่อมต่อ Desktop Audio");
+            }
+        });
+
+        function initAudio(stream) {
+            controlsUi.classList.add('hidden');
+            setTimeout(() => {
+                controlsUi.style.display = 'none';
+            }, 500);
+
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const source = audioCtx.createMediaStreamSource(stream);
+            analyser = audioCtx.createAnalyser();
+            
+            analyser.fftSize = 256; 
+            bufferLength = analyser.frequencyBinCount;
+            dataArray = new Uint8Array(bufferLength);
+
+            source.connect(analyser);
+            drawVisualizer();
+        }
+
+        function drawVisualizer() {
+            requestAnimationFrame(drawVisualizer);
+            analyser.getByteFrequencyData(dataArray);
+
+            let bassSum = 0;
+            const bassRange = 5;
+            for(let i = 0; i < bassRange; i++) {
+                bassSum += dataArray[i];
+            }
+            let bassAverage = bassSum / bassRange;
+            let bassRatio = bassAverage / 255;
+
+            // เอฟเฟกต์แสงหลังจางลงเพื่อให้เรดาร์เด่นชัด
+            let bgAlpha = 0.08; 
+            let flashBrightness = 0;
+
+            if (bassAverage > 115) { 
+                bgHue = (bgHue + 10) % 360;
+                flashBrightness = bassRatio * 15; // ลดแสงวาบลงเพื่อให้เห็นวงกลมชัด
+                bgAlpha = 0.2;
+            }
+
+            ctx.fillStyle = `hsla(${bgHue}, 80%, ${flashBrightness}%, ${bgAlpha})`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const barWidth = (canvas.width / bufferLength) * 1.4;
+            let barHeight;
+            let x = 0;
+
+            // วาดแท่งกราฟิก (ปรับความกว้างให้แคบลงเล็กน้อยเพื่อให้ดูคมชัดขึ้น)
+            for (let i = 0; i < bufferLength; i++) {
+                const value = dataArray[i];
+                barHeight = (value / 255) * canvas.height * 0.75;
+
+                const hue = (i / bufferLength) * 120 + bgHue; 
+                const saturation = 100;
+                const lightness = Math.max(40, value / 2.8);
+                
+                ctx.fillStyle = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+
+                if (value > 190) {
+                    ctx.shadowBlur = 20; // ลดความฟุ้งลงเล็กน้อย
+                    ctx.shadowColor = `hsl(${hue}, 100%, 50%)`;
+                } else {
+                    ctx.shadowBlur = 0;
+                }
+
+                ctx.fillRect(canvas.width / 2 + x, canvas.height - barHeight, barWidth - 2, barHeight);
+                ctx.fillRect(canvas.width / 2 - x - barWidth, canvas.height - barHeight, barWidth - 2, barHeight);
+
+                x += barWidth;
+            }
+
+            // วาดเรดาร์วงกลมขยายเต็มจอ
+            ctx.shadowBlur = 0; // ปิดเงาเพื่อความคมชัดของเส้น
+            const maxRadius = Math.sqrt(Math.pow(canvas.width / 2, 2) + Math.pow(canvas.height / 2, 2));
+            const baseRadius = 50; 
+            const radius = baseRadius + bassRatio * (maxRadius - baseRadius);
+
+            ctx.beginPath();
+            ctx.arc(canvas.width / 2, canvas.height / 2, radius, 0, Math.PI * 2);
+            
+            // ใช้ Gradient สร้างเอฟเฟกต์แสงที่แผ่ออกไป
+            const gradient = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, radius * 0.8, canvas.width / 2, canvas.height / 2, radius);
+            gradient.addColorStop(0, `hsla(${(bgHue + 180) % 360}, 100%, 70%, 0.1)`); // สีอ่อนลงตรงกลาง
+            gradient.addColorStop(1, `hsla(${(bgHue + 180) % 360}, 100%, 60%, ${0.5 + bassRatio * 0.5})`); // สีเข้มขึ้นและโปร่งแสงน้อยลงที่ขอบ
+
+            ctx.strokeStyle = gradient;
+            ctx.lineWidth = 4 + (bassRatio * 10);
+            ctx.stroke();
+
+            // เพิ่มวงแหวนชั้นในให้มีมิติมากขึ้น
+            ctx.beginPath();
+            ctx.arc(canvas.width / 2, canvas.height / 2, radius * 0.7, 0, Math.PI * 2);
+            ctx.strokeStyle = `hsla(${(bgHue + 180) % 360}, 100%, 70%, ${bassRatio * 0.3})`;
+            ctx.lineWidth = 1 + (bassRatio * 3);
+            ctx.stroke();
+        }
+    </script>
+</body>
+</html>
